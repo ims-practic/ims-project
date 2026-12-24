@@ -1,4 +1,4 @@
-# Развёртывание IMS: PostgreSQL + Backend + Frontend (AGENTS.md §13.1, §14).
+# Развёртывание IMS: PostgreSQL + Backend + Frontend.
 # Конфигурация и секреты — только через .env (см. .env.example).
 
 # Ограничение размера логов контейнеров, чтобы журнал не забил диск на VPS.

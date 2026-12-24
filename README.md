@@ -3,7 +3,7 @@
 Развёртывание приложения IMS (Industrial Equipment Monitoring System).
 Содержит Docker Compose, конфигурацию запуска сервисов и настройку развёртывания.
 Исходный код Backend и Frontend хранится в отдельных репозиториях
-(`backend`, `frontend`) и не размещается здесь (AGENTS.md §13.1).
+(`backend`, `frontend`) и не размещается здесь.
 
 ## Установка на VPS (без клонирования репозитория)
 
@@ -84,12 +84,12 @@ cp .env.example .env
 ```
 
 и далее заполните секреты (Шаг 2) и запустите (Шаг 3). `.env` не коммитится
-в Git (AGENTS.md §15).
+в Git.
 
 ## Сборка образов и публикация в GHCR
 
 Образы собираются в репозиториях `backend` и `frontend` и публикуются в
-GitHub Container Registry (AGENTS.md §4.6). Локально:
+GitHub Container Registry. Локально:
 
 ```bash
 # backend (из репозитория backend)
