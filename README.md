@@ -5,35 +5,65 @@
 Исходный код Backend и Frontend хранится в отдельных репозиториях
 (`backend`, `frontend`) и не размещается здесь (AGENTS.md §13.1).
 
-## Запуск
+## Установка на VPS (без клонирования репозитория)
 
-1. Скопируйте пример конфигурации и заполните реальными значениями:
+Образы Backend и Frontend публикуются в GHCR, поэтому для развёртывания не
+нужны исходный код и `git clone` — достаточно скачать два файла
+(`docker-compose.yml` и `.env`) и запустить compose.
 
-   ```bash
-   cp .env.example .env
-   ```
+### Шаг 0. Установите Docker
 
-   `.env` не коммитится в Git. Секреты (JWT_SECRET, пароли) задаются только
-   через переменные окружения / `.env` (AGENTS.md §15).
+Если Docker ещё не установлен (требуется плагин Docker Compose):
 
-2. Поднимите сервисы:
+```bash
+sudo curl -fsSL https://get.docker.com | sh
+```
 
-   ```bash
-   docker compose up -d
-   ```
+### Шаг 1. Скачайте файлы развёртывания
 
-3. Проверьте состояние:
+```bash
+sudo mkdir -p /opt/ims
+sudo chown "$USER:$USER" /opt/ims
+cd /opt/ims
+curl -o docker-compose.yml https://raw.githubusercontent.com/ims-practic/ims-project/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/ims-practic/ims-project/main/.env.example
+```
 
-   ```bash
-   docker compose ps
-   ```
+### Шаг 2. Сгенерируйте секреты
 
-Сервисы:
+Замените плейсхолдеры случайными значениями. Минимальные длины диктует
+`core/config.py`: `JWT_SECRET` ≥ 32 символа, `ADMIN_PASSWORD` ≥ 12 символов.
 
-| Сервис   | Порт хоста       | Назначение                                        |
-|----------|------------------|---------------------------------------------------|
+```bash
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
+sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=$(openssl rand -hex 12)|" .env
+pgpw=$(openssl rand -hex 16)
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${pgpw}|" .env
+sed -i "s|^DATABASE_URL=.*|DATABASE_URL=postgresql+asyncpg://ims:${pgpw}@postgres:5432/ims|" .env
+```
+
+Откройте `.env` и укажите реальный адрес frontend в `CORS_ORIGINS`
+(для домена — `["https://ваш-домен"]`; для демо по IP значение можно оставить,
+так как frontend проксирует `/api/` и `/ws/` сам).
+
+### Шаг 3. Запустите контейнеры
+
+```bash
+docker compose up -d && docker compose logs -f -t
+```
+
+Проверьте состояние — все сервисы должны быть `running`/`healthy`:
+
+```bash
+docker compose ps
+```
+
+### Сервисы и порты
+
+| Сервис   | Порт хоста       | Назначение                                          |
+|----------|------------------|-----------------------------------------------------|
 | postgres | 127.0.0.1:5432   | База данных PostgreSQL 16 (том `ims_postgres_data`) |
-| backend  | 127.0.0.1:8000   | API (`ghcr.io/ims-practic/backend:latest`)         |
+| backend  | 127.0.0.1:8000   | API (`ghcr.io/ims-practic/backend:latest`)          |
 | frontend | 8080             | Веб-интерфейс (`ghcr.io/ims-practic/frontend:latest`) |
 
 Порты postgres и backend привязаны к 127.0.0.1 — снаружи доступен только
@@ -42,13 +72,19 @@ frontend (порт 8080), который сам проксирует `/api/` и 
 Backend ждёт готовности PostgreSQL (healthcheck `pg_isready`), данные БД
 хранятся в именованном томе и сохраняются после остановки контейнеров.
 
-Остановка:
+Остановка: `docker compose down`. Удаление данных БД: `docker compose down -v`
+(осторожно, история показаний будет потеряна).
+
+### Локальный запуск из репозитория
+
+Если репозиторий уже склонирован, вместо Шага 1 выполните:
 
 ```bash
-docker compose down
+cp .env.example .env
 ```
 
-Удаление данных БД: `docker compose down -v` (осторожно, история показаний будет потеряна).
+и далее заполните секреты (Шаг 2) и запустите (Шаг 3). `.env` не коммитится
+в Git (AGENTS.md §15).
 
 ## Сборка образов и публикация в GHCR
 
@@ -94,9 +130,6 @@ docker push ghcr.io/ims-practic/frontend:latest
 
    Caddy сам получит сертификат Let's Encrypt. WebSocket-соединение
    `/ws/telemetry` проходит через nginx frontend-контейнера и прокси корректно.
-
-3. Смените пароли по умолчанию (`POSTGRES_PASSWORD`, `ADMIN_PASSWORD`) и
-   `JWT_SECRET` на длинные случайные значения.
 
 ## Ресурсы
 
