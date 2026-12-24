@@ -49,7 +49,8 @@ services:
     <<: *logging
     restart: unless-stopped
     ports:
-      - "8080:80"
+      # Только localhost: доступ к фронтенду идёт через хостовый nginx на 127.0.0.1:8080.
+      - "127.0.0.1:8080:80"
     depends_on:
       # Запускаемся только когда backend прошёл свой HEALTHCHECK (определён в Dockerfile).
       backend:
