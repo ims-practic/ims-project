@@ -1,9 +1,19 @@
 # Развёртывание IMS: PostgreSQL + Backend + Frontend (AGENTS.md §13.1, §14).
 # Конфигурация и секреты — только через .env (см. .env.example).
 
+# Ограничение размера логов контейнеров, чтобы журнал не забил диск на VPS.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 50m
+      max-file: 3
+
 services:
   postgres:
     image: postgres:16
+    <<: *logging
+    restart: unless-stopped
     env_file: .env
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -22,6 +32,8 @@ services:
 
   backend:
     image: ghcr.io/ims-practic/backend:latest
+    <<: *logging
+    restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -34,10 +46,14 @@ services:
 
   frontend:
     image: ghcr.io/ims-practic/frontend:latest
+    <<: *logging
+    restart: unless-stopped
     ports:
       - "8080:80"
     depends_on:
-      - backend
+      # Запускаемся только когда backend прошёл свой HEALTHCHECK (определён в Dockerfile).
+      backend:
+        condition: service_healthy
 
 volumes:
   ims_postgres_data:
