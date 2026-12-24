@@ -114,22 +114,144 @@ docker push ghcr.io/ims-practic/frontend:latest
 
 ## Публикация с доменом (HTTPS)
 
+Frontend-контейнер опубликован только на `127.0.0.1:8080` и сам раздаёт
+статику и проксирует `/api/` и `/ws/` на backend. Для домена и TLS нужен
+реверс-прокси на хосте, проксирующий весь трафик на `127.0.0.1:8080`.
+
 1. В `.env` укажите свой домен в `CORS_ORIGINS` и перезапустите backend:
 
    ```
    CORS_ORIGINS=["https://ваш-домен"]
    ```
 
-2. Поставьте перед frontend (порт 8080) реверс-прокси с TLS, например Caddy:
+2. Настройте реверс-прокси с TLS. Пример — nginx на хосте, файл
+   `/etc/nginx/conf.d/ваш-домен.conf` (пути к сертификатам, логам и каталогу
+   ACME — примеры, адаптируйте под свой сервер):
 
-   ```
-   ваш-домен.com {
-       reverse_proxy 127.0.0.1:8080
+   ```nginx
+   # ──────────────────────────────────────────────────────────────
+   # ваш-домен.com — reverse proxy для IMS
+   #
+   # Весь трафик идёт в frontend-контейнер (опубликован на 127.0.0.1:8080).
+   # Он сам раздаёт статику и проксирует /api/ и /ws/ на backend:8000
+   # (см. frontend/nginx.conf), поэтому здесь extra-логика не нужна.
+   #
+   # Пути к сертификатам — как при монтировании ./ssl в /etc/nginx/ssl
+   # контейнера nginx. Если nginx стоит на хосте, замените на
+   # /opt/ims/ssl/cloudflare/ваш-домен/...
+   # ──────────────────────────────────────────────────────────────
+
+   limit_req_zone $binary_remote_addr zone=ims_api:10m rate=20r/s;
+   limit_conn_zone $binary_remote_addr zone=ims_conn:10m;
+
+   # Для WebSocket: пустой Upgrade → обычный запрос, иначе — upgrade.
+   map $http_upgrade $connection_upgrade {
+       default upgrade;
+       ''      close;
+   }
+
+   upstream ims_app {
+       server 127.0.0.1:8080 max_fails=3 fail_timeout=10s;
+   }
+
+   # ─── HTTP → HTTPS ─────────────────────────────────────────────
+   server {
+       listen 80;
+       listen [::]:80;
+       server_name ваш-домен.com;
+       server_tokens off;
+
+       location /.well-known/acme-challenge/ {
+           root /var/www/certbot;
+           default_type "text/plain";
+       }
+
+       location / {
+           return 301 https://ваш-домен.com$request_uri;
+       }
+   }
+
+   # ─── HTTPS — приложение ───────────────────────────────────────
+   server {
+       listen 443 ssl;
+       listen [::]:443 ssl;
+       http2 on;
+       server_name ваш-домен.com;
+       server_tokens off;
+
+       # ── TLS ───────────────────────────────────────────────────
+       ssl_certificate     /opt/ims/ssl/cloudflare/ваш-домен/fullchain.pem;
+       ssl_certificate_key /opt/ims/ssl/cloudflare/ваш-домен/privkey.key;
+       ssl_protocols       TLSv1.2 TLSv1.3;
+       ssl_session_cache   shared:IMSSSL:10m;
+       ssl_session_timeout 1d;
+       ssl_session_tickets off;
+
+       # ── Security headers ──────────────────────────────────────
+       add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+       add_header X-Content-Type-Options    "nosniff" always;
+       add_header Referrer-Policy           "strict-origin-when-cross-origin" always;
+       add_header Permissions-Policy        "geolocation=(), microphone=(), camera=()" always;
+
+       access_log /var/log/nginx/ims.access.log combined buffer=32k flush=2s;
+       error_log  /var/log/nginx/ims.error.log warn;
+
+       client_max_body_size    1m;
+       keepalive_timeout       65s;
+       limit_conn ims_conn 30;
+
+       gzip on;
+       gzip_vary on;
+       gzip_proxied any;
+       gzip_comp_level 6;
+       gzip_min_length 256;
+       gzip_types
+           application/javascript
+           application/json
+           image/svg+xml
+           text/css
+           text/plain;
+
+       proxy_http_version 1.1;
+       proxy_set_header Host              $host;
+       proxy_set_header X-Real-IP         $remote_addr;
+       proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header Upgrade           $http_upgrade;
+       proxy_set_header Connection        $connection_upgrade;
+
+       # Хеш-ассеты Vite — безопасный долгий кеш.
+       location ^~ /assets/ {
+           proxy_pass http://ims_app;
+           expires 7d;
+           add_header Cache-Control "public, max-age=604800, immutable" always;
+       }
+
+       # WebSocket /ws/telemetry — без буферизации, долгие таймауты.
+       location ^~ /ws/ {
+           proxy_pass http://ims_app;
+           proxy_buffering off;
+           proxy_read_timeout 1h;
+           proxy_send_timeout 1h;
+       }
+
+       location ^~ /api/ {
+           limit_req zone=ims_api burst=40 nodelay;
+           proxy_pass http://ims_app;
+       }
+
+       location / {
+           proxy_pass http://ims_app;
+       }
    }
    ```
 
-   Caddy сам получит сертификат Let's Encrypt. WebSocket-соединение
-   `/ws/telemetry` проходит через nginx frontend-контейнера и прокси корректно.
+   Конфиг поддерживает WebSocket (`map $http_upgrade`), ограничивает `/api/`
+   (20 r/s, burst 40) и отдаёт хеш-ассеты Vite с кешем 7 дней.
+
+3. Проверка: `nginx -t && systemctl reload nginx`, затем откройте
+   `https://ваш-домен` и убедитесь, что WebSocket `/ws/telemetry`
+   подключается (devtools → Network → WS).
 
 ## Ресурсы
 
