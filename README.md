@@ -64,10 +64,11 @@ docker compose ps
 |----------|------------------|-----------------------------------------------------|
 | postgres | 127.0.0.1:5432   | База данных PostgreSQL 16 (том `ims_postgres_data`) |
 | backend  | 127.0.0.1:8000   | API (`ghcr.io/ims-practic/backend:latest`)          |
-| frontend | 8080             | Веб-интерфейс (`ghcr.io/ims-practic/frontend:latest`) |
+| frontend | 127.0.0.1:8080   | Веб-интерфейс (`ghcr.io/ims-practic/frontend:latest`) |
 
-Порты postgres и backend привязаны к 127.0.0.1 — снаружи доступен только
-frontend (порт 8080), который сам проксирует `/api/` и `/ws/` на backend.
+Порты всех сервисов привязаны к 127.0.0.1 — снаружи доступен только хостовый
+nginx (80/443), который проксирует весь трафик на frontend `127.0.0.1:8080`;
+сам frontend раздаёт статику и проксирует `/api/` и `/ws/` на backend.
 
 Backend ждёт готовности PostgreSQL (healthcheck `pg_isready`), данные БД
 хранятся в именованном томе и сохраняются после остановки контейнеров.
